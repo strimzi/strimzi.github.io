@@ -602,6 +602,7 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <li><a href="#proc-tracking-cluster-rebalance-str">21.5. Tracking rebalances</a></li>
 <li><a href="#proc-stopping-cluster-rebalance-str">21.6. Stopping rebalances</a></li>
 <li><a href="#proc-fixing-problems-with-kafkarebalance-str">21.7. Troubleshooting and refreshing rebalances</a></li>
+<li><a href="#cruise-control-using-auto-rebalance-imbalance-str">21.8. (Early Access) Auto-rebalance on imbalance</a></li>
 </ul>
 </li>
 <li><a href="#proc-cruise-control-topic-replication-str">22. Using Cruise Control to modify topic replication factor</a></li>
@@ -29743,6 +29744,638 @@ During a “refresh”, a new optimization proposal is requested from the Cruise
 </ol>
 </div>
 </div>
+<div class="sect2">
+<h3 id="cruise-control-using-auto-rebalance-imbalance-str"><a class="link" href="#cruise-control-using-auto-rebalance-imbalance-str">21.8. (Early Access) Auto-rebalance on imbalance</a></h3>
+<div class="paragraph">
+<p>The auto-rebalance on imbalance feature enables the Strimzi Cluster Operator to automatically rebalance Kafka clusters when imbalances are detected through Cruise Control&#8217;s anomaly detection.
+This feature reduces operational overhead by eliminating the need for manual monitoring and rebalancing operations.</p>
+</div>
+<div class="paragraph">
+<p>In distributed systems like Kafka, clusters can become imbalanced due to:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Uneven partition distribution across brokers</p>
+</li>
+<li>
+<p>Key skew causing load concentration on specific brokers</p>
+</li>
+<li>
+<p>Disk usage imbalance from topic growth patterns</p>
+</li>
+<li>
+<p>Hardware variations or performance differences between brokers</p>
+</li>
+<li>
+<p>Recovery of failed brokers leading to uneven load distribution</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The auto-rebalance on imbalance feature automates this process, ensuring clusters maintain optimal health and performance.</p>
+</div>
+<div class="paragraph">
+<p>The feature is completely opt-in. It&#8217;s only active when you explicitly enable the <code>imbalance</code> mode in the <code>spec.cruiseControl.autoRebalance</code> configuration.</p>
+</div>
+<div class="paragraph">
+<p>Auto-rebalance on imbalance respects maintenance time windows, allowing you to schedule automatic rebalancing during low-traffic periods.
+For configuration details, see <a href="#maintenance-time-windows-str">Configuring maintenance windows</a>.</p>
+</div>
+<div class="sect3">
+<h4 id="how-auto-rebalance-imbalance-works-str"><a class="link" href="#how-auto-rebalance-imbalance-works-str">21.8.1. (Early Access) How auto-rebalance on imbalance works</a></h4>
+<div class="paragraph">
+<p>The feature leverages Cruise Control&#8217;s built-in anomaly detection capabilities combined with Strimzi&#8217;s control over rebalancing operations:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>The Strimzi Cluster Operator queries the Cruise Control&#8217;s anomaly detection endpoint on each periodic reconciliation.</p>
+</li>
+<li>
+<p>If Cruise Control has detected any goal violations, the operator pulls that detected violation information through the endpoint. The response from Cruise Control categorizes violations into fixable and unfixable goals.</p>
+</li>
+<li>
+<p>The operator then uses the response to determine if the rebalance needs to be triggered or not.</p>
+</li>
+<li>
+<p>If all the violations are fixable and no other rebalancing operations are in progress, the operator automatically creates and executes a <code>KafkaRebalance</code> resource to fix the imbalance.</p>
+</li>
+<li>
+<p>The rebalance progresses through various states until completion. The operator tracks the rebalance completion times in a <code>ConfigMap</code> to avoid duplicate rebalancing operations. See <a href="#tracking-rebalance-completion-str">Tracking rebalance completion</a>.</p>
+</li>
+</ol>
+</div>
+<div id="feature-not-enabled-str" class="ulist">
+<div class="title">When the feature is not enabled</div>
+<ul>
+<li>
+<p>Cruise Control&#8217;s anomaly detector always runs and detects goal violations (default behavior of Cruise Control)</p>
+</li>
+<li>
+<p>The Strimzi Cluster Operator does not query Cruise Control&#8217;s anomaly detection endpoint for auto-rebalancing</p>
+</li>
+<li>
+<p>No automatic <code>KafkaRebalance</code> resources are created in response to detected anomalies</p>
+</li>
+</ul>
+</div>
+<div id="detected-anomaly-types-str" class="paragraph">
+<div class="title">Detected anomaly types</div>
+<p>Cruise Control can detect various types of anomalies, but the auto-rebalance on imbalance feature currently supports only <strong>goal violations</strong> that can be fixed through partition leadership changes or reassignment. Other anomaly types, such as broker failures and disk failures are not supported.</p>
+</div>
+<div id="fixable-vs-unfixable-goals-str" class="paragraph">
+<div class="title">Fixable vs unfixable goals</div>
+<p>When Cruise Control detects goal violations, it categorizes them as either fixable or unfixable:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Fixable goals</strong> - Can be resolved through partition reassignment (for example, disk usage distribution, CPU capacity)</p>
+</li>
+<li>
+<p><strong>Unfixable goals</strong> - Require infrastructure changes (for example, insufficient racks for rack-awareness, insufficient brokers for replica capacity)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The operator only triggers automatic rebalancing when the detected violations contain exclusively fixable goals.
+If a goal violation contains unfixable goals, manual intervention is required.
+See <a href="#handling-unfixable-goals-str">Handling unfixable goals</a> for more details.</p>
+</div>
+<div id="monitoring-auto-rebalance-status-str" class="paragraph">
+<div class="title">Checking auto-rebalance status</div>
+<p>You can monitor the auto-rebalance status by checking the <code>Kafka</code> custom resource&#8217;s <code>status.autoRebalance</code> field:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-shell hljs" data-lang="shell">kubectl get kafka &lt;kafka_cluster_name&gt; -n &lt;namespace&gt; -o jsonpath='{.status.autoRebalance}'</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>The output will show the current auto-rebalance status:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">status:
+  autoRebalance:
+    state: RebalanceOnImbalance
+    lastTransitionTime: "2026-12-01T14:35:22Z"
+    modes:
+      - mode: imbalance</code></pre>
+</div>
+</div>
+<div id="maintenance-window-behavior-str" class="ulist">
+<div class="title">Maintenance window behavior</div>
+<ul>
+<li>
+<p>Cruise Control continuously detects anomalies based on its anomaly detection interval</p>
+</li>
+<li>
+<p>When anomalies are detected outside maintenance windows, the operator does not trigger rebalancing and the violation is deferred and detected again on the next reconciliation</p>
+</li>
+<li>
+<p>When an anomaly is detected during a maintenance window, the operator gets the detected anomaly and then triggers rebalancing</p>
+</li>
+<li>
+<p>If no maintenance windows are configured, the operator treats every reconciliation as within the allowed window and rebalancing can trigger at any time</p>
+</li>
+</ul>
+</div>
+<div id="generated-kafkarebalance-resources-str" class="paragraph">
+<div class="title">Generated KafkaRebalance resources</div>
+<p>When auto-rebalance on imbalance is triggered, the operator automatically creates a <code>KafkaRebalance</code> resource named <code>&lt;cluster-name&gt;-auto-rebalancing-imbalance</code>.</p>
+</div>
+<div id="example-generated-kafkarebalance-str" class="listingblock">
+<div class="title">Example generated KafkaRebalance</div>
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">apiVersion: kafka.strimzi.io/v1
+kind: KafkaRebalance
+metadata:
+  name: my-cluster-auto-rebalancing-imbalance
+  labels:
+    strimzi.io/cluster: my-cluster
+  annotations:
+    strimzi.io/rebalance-auto-approval: "true"
+  finalizers:
+    - strimzi.io/auto-rebalancing
+spec:
+  mode: full
+  goals:
+    # goals inherited from the template</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>The generated resource uses <code>mode: full</code> to rebalance all brokers in the cluster and includes a finalizer to prevent deletion while rebalancing is active.
+The goals are inherited from the template specified in the auto-rebalance configuration.
+The resource will go through the complete flow of <code>KafkaRebalance</code> custom resource that is, a proposal is requested to Cruise Control, and then it&#8217;s automatically approved to be executed.</p>
+</div>
+<div id="tracking-rebalance-completion-str" class="paragraph">
+<div class="title">Tracking rebalance completion</div>
+<p>The operator tracks rebalance completion times to avoid duplicate rebalancing for already-fixed anomalies.
+This information is stored in a <code>ConfigMap</code> named <code>&lt;cluster-name&gt;-auto-rebalance-imbalance-tracker</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: my-cluster-auto-rebalance-imbalance-tracker
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: my-cluster
+  ownerReferences:
+    - apiVersion: kafka.strimzi.io/v1
+      kind: Kafka
+      name: my-cluster
+      uid: &lt;uid&gt;
+data:
+  lastRebalanceCompletionTime: "2026-12-01T14:35:22.123456Z"</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>This <code>ConfigMap</code> records when the last rebalance for the cluster finished.
+The operator writes the timestamp whenever any <code>KafkaRebalance</code> resource for the cluster, manual or automatic and in any mode, moves to the <code>Ready</code>, <code>NotReady</code> or <code>Stopped</code> state.
+The <code>ConfigMap</code> is created the first time this happens, even if the <code>imbalance</code> mode is not enabled.</p>
+</div>
+<div class="paragraph">
+<p>When Cruise Control detects a goal violation, the operator compares the detection time with the <code>lastRebalanceCompletionTime</code>.
+If the violation was detected after the last completion time, it triggers a new rebalance.
+This prevents re-triggering rebalances for violations that were already fixed.
+The <code>ConfigMap</code> has the Kafka resource as its owner, so it is automatically deleted when the Kafka cluster is deleted.</p>
+</div>
+<div id="handling-active-rebalances-str" class="paragraph">
+<div class="title">Handling active rebalances</div>
+<p>The operator checks for actively executing rebalances before creating new ones.
+A rebalance is considered "active" if any <code>KafkaRebalance</code> resource is in the <code>Rebalancing</code> state (partition movements are currently executing).</p>
+</div>
+<div class="paragraph">
+<p>Rebalances in earlier states (<code>New</code>, <code>PendingProposal</code>, <code>ProposalReady</code>) are ignored, allowing auto-rebalance on imbalance to proceed.</p>
+</div>
+<div class="paragraph">
+<p>When a manual <code>KafkaRebalance</code> is active:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>If in <code>Rebalancing</code> state - The operator skips auto-rebalance and will potentially trigger a new rebalance in the next reconciliation, if violation still exists.</p>
+</li>
+<li>
+<p>If in earlier states (<code>New</code>, <code>PendingProposal</code>, <code>ProposalReady</code>) - The operator proceeds with auto-rebalance on imbalance. The manual <code>KafkaRebalance</code> is left untouched and not deleted, the user can handle it separately.</p>
+</li>
+<li>
+<p>If completed, in <code>Ready</code> state - The completion time of rebalances is tracked and used to prevent duplicate rebalancing (for example if the anomaly was detected during the processing of a manual rebalance).</p>
+</li>
+</ul>
+</div>
+<div id="metrics-tracking-str" class="paragraph">
+<div class="title">Metrics and monitoring</div>
+<p>You can track auto-rebalance on imbalance operations using Strimzi metrics.
+The operator exposes the following metrics for auto-rebalance on imbalance:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong><code>strimzi_auto_rebalance_on_imbalance_triggered_total</code></strong> - Counter metric</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Incremented when a <code>KafkaRebalance</code> resource is created in response to detected goal violations</p>
+</li>
+<li>
+<p>The <code>goal</code> label indicates the violated Cruise Control goal short name (for example, <code>DiskUsageDistributionGoal</code>, <code>RackAwareGoal</code>)</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong><code>strimzi_kafka_rebalance_resource_info</code></strong> - <code>KafkaRebalance</code> custom resource information metric (from kube-state-metrics)</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Tracks <code>KafkaRebalance</code> resources, including auto-generated ones</p>
+</li>
+<li>
+<p>The <code>mode</code> label indicates the rebalancing mode (<code>full</code>, <code>add-brokers</code>, <code>remove-brokers</code>). The <code>template</code> label indicates the name of the rebalancing template if used.</p>
+</li>
+</ul>
+</div>
+</li>
+</ul>
+</div>
+<div id="operator-crash-recovery-str" class="paragraph">
+<div class="title">Operator crash recovery</div>
+<p>If the Strimzi Cluster Operator crashes or restarts while a rebalance for imbalance is in progress, the operator will:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Resume from the last known state</strong> - If the auto-generated <code>KafkaRebalance</code> resource still exists in the cluster, the operator resumes monitoring its progress</p>
+</li>
+<li>
+<p><strong>Continue tracking the rebalance</strong> - The operator polls the <code>KafkaRebalance</code> status and resumes monitoring from the current state</p>
+</li>
+<li>
+<p><strong>Handle missing rebalance resources</strong> - If the <code>KafkaRebalance</code> was deleted while the operator was down:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>The operator transitions to <code>Idle</code> state</p>
+</li>
+<li>
+<p>Cruise Control will detect the same goal violations again in its next anomaly detection cycle which is every 5 minutes by default in Cruise Control.</p>
+</li>
+<li>
+<p>A new rebalance will be triggered automatically in the next reconciliation</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This approach ensures that imbalance rebalancing eventually completes even if the operator crashes mid-operation.</p>
+</div>
+<div id="rebalance-failure-scenario-str" class="paragraph">
+<div class="title">Handling of auto-rebalance failure</div>
+<p>If an auto-rebalance on imbalance fails, the <code>KafkaRebalance</code> resource transitions to <code>NotReady</code> state:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>The operator still updates the timestamp in the rebalancing tracker <code>ConfigMap</code></p>
+</li>
+<li>
+<p>The auto-rebalance state transitions back to <code>Idle</code></p>
+</li>
+<li>
+<p>The failed <code>KafkaRebalance</code> is deleted</p>
+</li>
+<li>
+<p>The failure reason is logged at WARN level in the operator logs:</p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-none hljs">WARN  Auto-rebalance on imbalance failed (KafkaRebalance &lt;namespace&gt;/&lt;cluster&gt;-auto-rebalancing-imbalance is NotReady): Will retry if Cruise Control re-detects the violation</code></pre>
+</div>
+</div>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The operator automatically retries failed rebalances in case the violation persisted after the failed rebalance:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>On the next reconciliation, the operator checks for cluster imbalances again</p>
+</li>
+<li>
+<p>If the goal violation still exists, Cruise Control detects it and a new <code>KafkaRebalance</code> resource is created for a fresh rebalance attempt</p>
+</li>
+<li>
+<p>Users can monitor operator logs/metrics to track rebalance failures and retry attempts</p>
+</li>
+</ul>
+</div>
+<div id="scale-operation-interrupts-imbalance-str" class="paragraph">
+<div class="title">Auto-rebalance interruption on cluster scaling</div>
+<p>When multiple rebalancing operations are requested, the operator follows these priority rules:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Scale-down operations take the highest priority and will interrupt any in-progress rebalance for imbalance, if necessary</p>
+</li>
+<li>
+<p>Scale-up operations execute after scale-down completes</p>
+</li>
+<li>
+<p>Any imbalance related auto-rebalance executes after all scaling operations complete</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>If a scale-down or scale-up operation is requested while an in-progress rebalance for imbalance is running:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>The in-progress rebalance is stopped</p>
+</li>
+<li>
+<p>The <code>KafkaRebalance</code> custom resource related to the in-progress auto-rebalance is deleted</p>
+</li>
+<li>
+<p>The scale-down or scale-up rebalance starts immediately</p>
+</li>
+<li>
+<p>After the scale operation completes, if goal violations still exist, Cruise Control detects them again and a fresh rebalance for the imbalance begins</p>
+</li>
+</ol>
+</div>
+<div id="limitations-str" class="paragraph">
+<div class="title">Limitations</div>
+<p>The auto-rebalance on imbalance feature has the following limitations:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Goal violations only</strong> - Only goal violations (fixable ones) are automatically addressed. Other anomaly types (broker failures, disk failures) require manual intervention.</p>
+</li>
+<li>
+<p><strong>Unfixable goal blocking</strong> - If any unfixable goals are detected alongside fixable ones, automatic rebalancing is blocked until infrastructure constraints are resolved.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="proc-auto-rebalance-on-imbalance-str"><a class="link" href="#proc-auto-rebalance-on-imbalance-str">21.8.2. (Early Access) Configuring auto-rebalance on imbalance</a></h4>
+<div class="paragraph">
+<p>Configure the auto-rebalance on imbalance feature to enable Strimzi to automatically rebalance your Kafka cluster when Cruise Control detects goal violations.</p>
+</div>
+<div id="enabling-auto-rebalance-imbalance-str" class="paragraph">
+<div class="title">Enabling auto-rebalance on imbalance</div>
+<p>To enable the auto-rebalance on imbalance feature, add the <code>imbalance</code> mode to the <code>spec.cruiseControl.autoRebalance</code> configuration in your <code>Kafka</code> custom resource.</p>
+</div>
+<div id="basic-configuration-str" class="paragraph">
+<div class="title">Basic configuration</div>
+<p>The simplest way to enable auto-rebalance on imbalance is to add the mode without a rebalance template.
+This uses Cruise Control&#8217;s default rebalancing configuration:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: my-cluster
+spec:
+  kafka:
+    # ... broker configuration
+  cruiseControl:
+    # ... cruise control configuration
+    autoRebalance:
+      - mode: imbalance</code></pre>
+</div>
+</div>
+<div id="configuration-with-template-str" class="paragraph">
+<div class="title">Configuration with rebalance template</div>
+<p>For more control over the rebalancing behavior, you can reference a <code>KafkaRebalance</code> template resource.
+The template defines specific optimization goals and other rebalancing parameters to use when fixing detected anomalies:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: my-cluster
+spec:
+  kafka:
+    # ... broker configuration
+  cruiseControl:
+    # ... cruise control configuration
+    autoRebalance:
+      - mode: imbalance
+        template:
+          name: my-cluster-imbalance-template</code></pre>
+</div>
+</div>
+<div id="creating-rebalance-template-str" class="paragraph">
+<div class="title">Creating a rebalance template</div>
+<p>A <code>KafkaRebalance</code> template is a special resource marked with the <code>strimzi.io/rebalance-template: "true"</code> annotation.
+When marked as a template, the operator does not execute the resource as a rebalancing request; instead, it uses the configuration as a template for generating automatic rebalancing resources.</p>
+</div>
+<div class="paragraph">
+<p>Create a template resource:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">apiVersion: kafka.strimzi.io/v1
+kind: KafkaRebalance
+metadata:
+  name: my-cluster-imbalance-template
+  annotations:
+    strimzi.io/rebalance-template: "true"
+spec:
+  goals:
+    - RackAwareGoal
+    - MinTopicLeadersPerBrokerGoal
+    - ReplicaCapacityGoal
+    - DiskCapacityGoal
+  skipHardGoalCheck: true</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>The template must include all anomaly detection goals to ensure that rebalance addresses all the detected violations.</p>
+</div>
+<div id="template-goal-validation-str" class="paragraph">
+<div class="title">Template goal validation</div>
+<p>When using a rebalance template, the operator validates that the template&#8217;s goals are a superset of the anomaly detection goals configured via the <code>anomaly.detection.goals</code> parameter within the <code>spec.cruiseControl.config</code> field in your <code>Kafka</code> custom resource.
+This ensures the auto-rebalance can actually fix all detected violations.</p>
+</div>
+<div class="paragraph">
+<p>By default, Cruise Control monitors these goals:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>RackAwareGoal</code></p>
+</li>
+<li>
+<p><code>MinTopicLeadersPerBrokerGoal</code></p>
+</li>
+<li>
+<p><code>ReplicaCapacityGoal</code></p>
+</li>
+<li>
+<p><code>DiskCapacityGoal</code></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>If you customize the anomaly detection goals, the template must be updated to include all of them.
+In the following example, the <code>anomaly.detection.goals</code> is set to four goals, so <code>my-cluster-imbalance-template</code> must also include those four goals:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: my-cluster
+spec:
+  kafka:
+    # ... broker configuration
+  cruiseControl:
+    config:
+      anomaly.detection.goals: &gt;
+        com.linkedin.kafka.cruisecontrol.analyzer.goals.RackAwareGoal,
+        com.linkedin.kafka.cruisecontrol.analyzer.goals.ReplicaCapacityGoal,
+        com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskCapacityGoal,
+        com.linkedin.kafka.cruisecontrol.analyzer.goals.DiskUsageDistributionGoal
+    autoRebalance:
+      - mode: imbalance
+        template:
+          name: my-cluster-imbalance-template</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>If the template is missing any of the anomaly detection goals, the operator sets a warning condition on the <code>Kafka</code> custom resource and auto-rebalance is blocked:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">status:
+  conditions:
+    - type: Warning
+      status: "True"
+      reason: InvalidRebalanceTemplateGoals
+      message: "Anomaly detection goals [ReplicaCapacityGoal] are missing from template 'my-cluster-imbalance-template'. Add the missing goals to the template."
+  autoRebalance:
+    state: Idle</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>To fix this:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Add the missing goals to your template, or</p>
+</li>
+<li>
+<p>Reduce the <code>anomaly.detection.goals</code> configuration to only the goals you want both monitored and fixed</p>
+</li>
+</ul>
+</div>
+<div id="maintenance-time-windows-str" class="paragraph">
+<div class="title">Configuring maintenance windows</div>
+<p>Auto-rebalance on imbalance respects maintenance time windows, allowing you to control when rebalancing occurs.
+Add maintenance time windows to your <code>Kafka</code> custom resource using cron expressions (UTC timezone):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: my-cluster
+spec:
+  kafka:
+    # ... broker configuration
+  maintenanceTimeWindows:
+    - "* * 2-4 * * ?"     # 2:00 AM - 4:59 AM UTC daily
+    - "* * 14-16 ? * FRI"   # 2:00 PM - 4:59 PM UTC on Fridays
+  cruiseControl:
+    # ... cruise control configuration
+    autoRebalance:
+      - mode: imbalance</code></pre>
+</div>
+</div>
+<div id="stopping-rebalance-str" class="paragraph">
+<div class="title">Stopping a running rebalance</div>
+<p>To stop a running auto-rebalance on imbalance, apply the <code>strimzi.io/rebalance=stop</code> annotation to the generated <code>KafkaRebalance</code> resource named <code>&lt;cluster-name&gt;-auto-rebalancing-imbalance</code>.
+For more details on stopping a rebalance, see <a href="#proc-stopping-cluster-rebalance-str">Stopping a cluster rebalance</a>.</p>
+</div>
+<div class="paragraph">
+<p><strong>Important:</strong> Removing the <code>imbalance</code> mode does <strong>not</strong> cancel an active auto-rebalance in progress.
+If an auto-rebalance is currently running, it will continue to completion.
+The mode removal only prevents new auto-rebalances from being triggered after the current one completes.</p>
+</div>
+<div id="handling-unfixable-goals-str" class="paragraph">
+<div class="title">Handling unfixable goals</div>
+<p>When Cruise Control detects goal violations that contain unfixable goals (requiring infrastructure changes), the operator does not trigger rebalancing.
+The operator sets a warning condition on the <code>Kafka</code> custom resource:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">status:
+  conditions:
+    - type: Warning
+      status: "True"
+      reason: AutoRebalanceOnImbalanceFailure
+      message: "Unfixable goal violations detected: [RackAwareGoal]. Auto-rebalance on imbalance is blocked until resolved."
+  autoRebalance:
+    state: Idle</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Unfixable goals typically indicate infrastructure constraints:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Insufficient racks</strong> - <code>RackAwareGoal</code> cannot be satisfied</p>
+</li>
+<li>
+<p><strong>Insufficient brokers</strong> - <code>ReplicaCapacityGoal</code> cannot be satisfied</p>
+</li>
+<li>
+<p><strong>Insufficient resources</strong> - <code>CpuCapacityGoal</code>, <code>DiskCapacityGoal</code> cannot be satisfied</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>To resolve unfixable goals, address the infrastructure constraints by adding more racks, brokers, or resources as needed.
+Once infrastructure is added, Cruise Control re-evaluates and auto-rebalance can trigger automatically.</p>
+</div>
+<div class="paragraph">
+<p>Alternatively, if you need to fix only the fixable goals, you can manually create a <code>KafkaRebalance</code> resource that excludes the unfixable goals:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">apiVersion: kafka.strimzi.io/v1
+kind: KafkaRebalance
+metadata:
+  name: manual-rebalance-skip-rack-goal
+  labels:
+    strimzi.io/cluster: my-cluster
+spec:
+  goals:
+    - ReplicaCapacityGoal
+    - DiskCapacityGoal
+    - DiskUsageDistributionGoal
+  skipHardGoalCheck: true</code></pre>
+</div>
+</div>
+</div>
+</div>
 </div>
 </div>
 <div class="sect1">
@@ -39916,7 +40549,7 @@ For this reason, the buffering is usually supported by persisting message chunks
 </div>
 <div id="footer">
 <div id="footer-text">
-Last updated 2026-12-02 15:02:07 UTC
+Last updated 2026-12-03 15:20:51 UTC
 </div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/9.18.3/highlight.min.js"></script>
