@@ -182,7 +182,7 @@
 <li><a href="#assembly-metrics-setup-str">25.2. Using Prometheus with Strimzi</a></li>
 <li><a href="#proc-metrics-grafana-dashboard-str">25.3. Enabling the example Grafana dashboards</a></li>
 <li><a href="#proc-metrics-custom-resource-monitoring-str">25.4. Monitoring custom resources with kube-state-metrics</a></li>
-<li><a href="#con-metrics-kafka-exporter-lag-str">25.5. Consumer lag monitoring</a></li>
+<li><a href="#con-metrics-consumer-lag-str">25.5. Consumer lag monitoring</a></li>
 <li><a href="#con-metrics-cruise-control-str">25.6. Cruise Control operations monitoring</a></li>
 <li><a href="#con-metrics-stuck-reconciliations-str">25.7. Detecting stuck reconciliations</a></li>
 </ul>
@@ -6820,7 +6820,75 @@ Cruise Control monitors broker workloads and helps redistribute partitions to ke
 </div>
 </div>
 <div class="sect3">
-<h4 id="con-kafka-exporter-str"><a class="link" href="#con-kafka-exporter-str">11.2.6. Capturing consumer lag metrics</a></h4>
+<h4 id="con-extra-metrics-str"><a class="link" href="#con-extra-metrics-str">11.2.6. Capturing consumer lag metrics with Extra Metrics</a></h4>
+<div class="paragraph _abstract">
+<p>Capture consumer group lag metrics to monitor whether consumers are keeping up with message production.
+Consumer lag metrics help you detect slow or stalled consumers and diagnose processing issues.</p>
+</div>
+<div class="paragraph">
+<p>Extra Metrics is a JVM-based consumer lag exporter that replaces the deprecated <code>kafkaExporter</code> component.
+It is based on the <a href="https://github.com/strimzi/sova" target="_blank" rel="noopener">Sova</a> project.
+It exposes consumer group lag metrics that are not available through broker JMX metrics.
+These metrics are typically scraped by Prometheus and visualized in monitoring dashboards.</p>
+</div>
+<div class="paragraph">
+<p>Extra Metrics exposes the same metric names as Kafka Exporter, so existing Prometheus rules and Grafana dashboards continue to work without modification after migration.</p>
+</div>
+<div class="paragraph">
+<p>Extra Metrics collects metrics in the background at a regular interval.
+An unavailable Kafka cluster shows up as stale metrics and failed collection cycles reported by the component&#8217;s own <code>sova_*</code> metrics, not as an unready Extra Metrics pod.</p>
+</div>
+<div class="paragraph">
+<p>Enable Extra Metrics when you need to do the following:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Monitor consumer group lag</p>
+</li>
+<li>
+<p>Track consumer progress over time</p>
+</li>
+<li>
+<p>Alert on slow consumers</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="title">Enable Extra Metrics by adding an <code>extraMetrics</code> section to the <code>Kafka</code> custom resource</div>
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: my-cluster
+spec:
+  kafka:
+    # ...
+  extraMetrics:
+    prometheusEndpoint: {}
+    # ...</code></pre>
+</div>
+</div>
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<div class="title">Note</div>
+</td>
+<td class="content">
+<code>spec.kafkaExporter</code> is deprecated.
+Migrate to <code>spec.extraMetrics</code> by mapping your existing fields as described in <a href="#proc-extra-metrics-deploy-str">Deploying Extra Metrics</a>.
+</td>
+</tr>
+</table>
+</div>
+<div class="paragraph">
+<p>For configuration details, metrics, and dashboards, see
+<a href="#con-metrics-consumer-lag-str">Consumer lag monitoring</a>.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="con-kafka-exporter-str"><a class="link" href="#con-kafka-exporter-str">11.2.7. Capturing consumer lag metrics with Kafka Exporter</a></h4>
 <div class="paragraph _abstract">
 <p>Capture consumer group lag metrics to monitor whether consumers are keeping up with message production.
 Consumer lag metrics help you detect slow or stalled consumers and diagnose processing issues.</p>
@@ -6850,7 +6918,13 @@ These metrics are typically scraped by Prometheus and visualized in monitoring d
 </div>
 <div class="listingblock">
 <div class="content">
-<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">spec:
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: my-cluster
+spec:
+  kafka:
+    # ...
   # Kafka Exporter (optional)
   kafkaExporter:
     # Configuration for metrics selection and exposure
@@ -6859,11 +6933,11 @@ These metrics are typically scraped by Prometheus and visualized in monitoring d
 </div>
 <div class="paragraph">
 <p>For configuration details, metrics, and dashboards, see
-<a href="#con-metrics-kafka-exporter-lag-str">Consumer lag monitoring</a>.</p>
+<a href="#con-metrics-consumer-lag-str">Consumer lag monitoring</a>.</p>
 </div>
 </div>
 <div class="sect3">
-<h4 id="con-choosing-a-quota-plugin-str"><a class="link" href="#con-choosing-a-quota-plugin-str">11.2.7. Choosing a quota plugin</a></h4>
+<h4 id="con-choosing-a-quota-plugin-str"><a class="link" href="#con-choosing-a-quota-plugin-str">11.2.8. Choosing a quota plugin</a></h4>
 <div class="paragraph _abstract">
 <p>Control throughput and protect broker storage by applying quotas to Kafka brokers.
 Kafka supports the following quota plugin types:</p>
@@ -6960,7 +7034,7 @@ With the <code>strimzi</code> plugin, you see only aggregated quota metrics, not
 </div>
 </div>
 <div class="sect3">
-<h4 id="proc-setting-broker-limits-str"><a class="link" href="#proc-setting-broker-limits-str">11.2.8. Setting throughput and storage limits on brokers</a></h4>
+<h4 id="proc-setting-broker-limits-str"><a class="link" href="#proc-setting-broker-limits-str">11.2.9. Setting throughput and storage limits on brokers</a></h4>
 <div class="paragraph _abstract">
 <p>Configure throughput and storage limits on Kafka brokers by enabling a quota plugin and defining limits in the <code>Kafka</code> custom resource.</p>
 </div>
@@ -7104,7 +7178,7 @@ For a complete list of supported options, see the <a href="https://github.com/st
 </div>
 </div>
 <div class="sect3">
-<h4 id="con-kafka-recovering-brokers-str"><a class="link" href="#con-kafka-recovering-brokers-str">11.2.9. Recovering from broker storage issues</a></h4>
+<h4 id="con-kafka-recovering-brokers-str"><a class="link" href="#con-kafka-recovering-brokers-str">11.2.10. Recovering from broker storage issues</a></h4>
 <div class="paragraph _abstract">
 <p>Broker storage issues typically present as one or more of the following symptoms:</p>
 </div>
@@ -7182,7 +7256,7 @@ Use this option only when non-destructive recovery actions are not possible.</p>
 </div>
 </div>
 <div class="sect3">
-<h4 id="proc-manual-delete-pod-pvc-kafka-str"><a class="link" href="#proc-manual-delete-pod-pvc-kafka-str">11.2.10. Deleting Kafka nodes using annotations</a></h4>
+<h4 id="proc-manual-delete-pod-pvc-kafka-str"><a class="link" href="#proc-manual-delete-pod-pvc-kafka-str">11.2.11. Deleting Kafka nodes using annotations</a></h4>
 <div class="paragraph _abstract">
 <p>This procedure describes how to delete an existing Kafka node by using a Kubernetes annotation.
 Deleting a Kafka node consists of deleting both the <code>Pod</code> on which the Kafka broker is running and the related <code>PersistentVolumeClaim</code> (if the cluster was deployed with persistent storage).
@@ -9813,6 +9887,9 @@ The Cluster Operator labels the pods when the custom resource is created or is n
 <li>
 <p><code>KAFKA_EXPORTER</code></p>
 </li>
+<li>
+<p><code>EXTRA_METRICS</code></p>
+</li>
 </ul>
 </div>
 </dd>
@@ -9869,6 +9946,12 @@ if no image is specified as the <code>Kafka.spec.entityOperator.userOperator.ima
 <p>Optional.
 The default is <code>quay.io/strimzi/kafka:latest-kafka-4.4.0</code>.
 The image name to use as the default when deploying the Kafka Exporter if no image is specified as the <code>Kafka.spec.kafkaExporter.image</code> in the <code>Kafka</code> resource.</p>
+</dd>
+<dt class="hdlist1"><code>STRIMZI_DEFAULT_EXTRA_METRICS_IMAGE</code></dt>
+<dd>
+<p>Optional.
+The default is <code>quay.io/strimzi/kafka:latest-kafka-4.4.0</code>.
+The image name to use as the default when deploying Extra Metrics if no image is specified as the <code>Kafka.spec.extraMetrics.image</code> in the <code>Kafka</code> resource.</p>
 </dd>
 <dt class="hdlist1"><code>STRIMZI_DEFAULT_CRUISE_CONTROL_IMAGE</code></dt>
 <dd>
@@ -31831,6 +31914,7 @@ For further information, refer to the resources of those projects.
 <pre class="highlightjs highlight"><code class="language-none hljs">metrics
 ├── grafana-dashboards <b class="conum">(1)</b>
 │   ├── strimzi-cruise-control.json
+│   ├── strimzi-extra-metrics.json
 │   ├── strimzi-kafka-bridge.json
 │   ├── strimzi-kafka-connect.json
 │   ├── strimzi-kafka-exporter.json
@@ -31857,6 +31941,7 @@ For further information, refer to the resources of those projects.
 │    │  ├── entity-operator-metrics.yaml
 │    │  └── kafka-resources-metrics.yaml
 │    ├── prometheus-rules <b class="conum">(8)</b>
+│    │  ├── prometheus-extra-metrics-rules.yaml
 │    │  ├── prometheus-kafka-bridge-rules.yaml
 │    │  ├── prometheus-kafka-certificate-rules.yaml
 │    │  ├── prometheus-kafka-connect-rules.yaml
@@ -32185,7 +32270,11 @@ The dashboards are populated with a representative set of metrics for monitoring
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>strimzi-cruise-control.json</code></p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Kafka Exporter</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Extra Metrics</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>strimzi-extra-metrics.json</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Kafka Exporter (deprecated)</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>strimzi-kafka-exporter.json</code></p></td>
 </tr>
 </tbody>
@@ -33189,16 +33278,39 @@ kubectl apply -f ksm.yaml</code></pre>
 </div>
 </div>
 <div class="sect2">
-<h3 id="con-metrics-kafka-exporter-lag-str"><a class="link" href="#con-metrics-kafka-exporter-lag-str">25.5. Consumer lag monitoring</a></h3>
+<h3 id="con-metrics-consumer-lag-str"><a class="link" href="#con-metrics-consumer-lag-str">25.5. Consumer lag monitoring</a></h3>
 <div class="paragraph _abstract">
-<p><a href="https://github.com/danielqsj/kafka_exporter" target="_blank" rel="noopener">Kafka Exporter</a> is an open source project that enhances the monitoring of Apache Kafka brokers and clients.
-Kafka Exporter extracts additional metrics data from Kafka brokers related to consumer groups, consumer lag, topic offsets, and partitions.
+<p>Strimzi can deploy a component that extracts additional metrics data from Kafka brokers related to consumer groups, consumer lag, topic offsets, and partitions.
 The metrics are exposed in Prometheus format and can be collected by Prometheus, then visualized in Grafana.</p>
 </div>
 <div class="paragraph">
-<p>Kafka Exporter relies on data from the <code>__consumer_offsets</code> topic to report consumer lag metrics.
-This topic only contains information if consumer groups are actively committing offsets.
-Consumer groups must therefore be in use for Kafka Exporter to function correctly.</p>
+<p>Strimzi supports the following components for consumer lag monitoring:</p>
+</div>
+<div class="dlist">
+<dl>
+<dt class="hdlist1">Extra Metrics</dt>
+<dd>
+<p>A JVM-based consumer lag exporter based on the <a href="https://github.com/strimzi/sova" target="_blank" rel="noopener">Sova</a> project.
+Configured using the <code>extraMetrics</code> property of the <code>Kafka</code> resource.
+This is the recommended option.</p>
+</dd>
+<dt class="hdlist1">Kafka Exporter (deprecated)</dt>
+<dd>
+<p>The <a href="https://github.com/danielqsj/kafka_exporter" target="_blank" rel="noopener">Kafka Exporter</a> open source project.
+Configured using the <code>kafkaExporter</code> property of the <code>Kafka</code> resource.
+This component is deprecated and we encourage users to migrate to Extra Metrics as described in <a href="#proc-extra-metrics-deploy-str">Deploying Extra Metrics</a>.</p>
+</dd>
+</dl>
+</div>
+<div class="paragraph">
+<p>Both components expose the same metric names, so the same Prometheus alerting rules and Grafana dashboards work with either of them.
+Extra Metrics specific dashboard contains additional details about collection times and failed collections.</p>
+</div>
+<div class="paragraph">
+<p>Both components calculate consumer lag from the offsets committed by consumer groups, which Kafka stores in the <code>__consumer_offsets</code> topic.
+Lag is reported only for consumer groups that have committed offsets.
+This includes consumer groups that currently have no active members, as long as Kafka retains their committed offsets.
+Kafka removes the committed offsets of a consumer group without active members after the period set by the <code>offsets.retention.minutes</code> broker configuration (7 days by default).</p>
 </div>
 <div class="paragraph">
 <p>Consumer lag indicates the difference in the rate of production and consumption of messages.
@@ -33228,7 +33340,7 @@ The greater the lag becomes, the further the process moves from the real-time pr
 <div class="paragraph">
 <div class="title">Reducing consumer lag</div>
 <p>Use the Grafana charts to analyze lag and to check if actions to reduce lag are having an impact on an affected consumer group.
-If, for example, Kafka brokers are adjusted to reduce lag, the dashboard will show the  <em>Lag by consumer group</em> chart going down and the <em>Messages consumed per minute</em> chart going up.</p>
+If, for example, Kafka brokers are adjusted to reduce lag, the dashboard will show the  <em>Lag by consumer group</em> chart going down and the <em>Messages consumed per second</em> chart going up.</p>
 </div>
 <div class="paragraph">
 <p>Typical actions to reduce lag include:</p>
@@ -33252,7 +33364,364 @@ For instance, a lagging consumer is less likely to benefit from the broker being
 And in certain cases, it might be acceptable to automatically drop messages until a consumer has caught up.</p>
 </div>
 <div class="sect3">
-<h4 id="proc-kafka-exporter-deploy-str"><a class="link" href="#proc-kafka-exporter-deploy-str">25.5.1. Deploying Kafka Exporter</a></h4>
+<h4 id="proc-extra-metrics-deploy-str"><a class="link" href="#proc-extra-metrics-deploy-str">25.5.1. Deploying Extra Metrics</a></h4>
+<div class="paragraph _abstract">
+<p>To monitor consumer lag in your Kafka cluster, configure Extra Metrics in the <code>Kafka</code> custom resource.
+Extra Metrics exposes lag data as Prometheus metrics, which can be visualized in Grafana.
+A dedicated Grafana dashboard for Extra Metrics (<code>strimzi-extra-metrics.json</code>) is included in the <a href="#ref-metrics-dashboards-str">example Grafana dashboards</a> provided by Strimzi.
+The Kafka Exporter dashboard (<code>strimzi-kafka-exporter.json</code>) also works unchanged because Extra Metrics exposes the same metric names.</p>
+</div>
+<div class="admonitionblock important">
+<table>
+<tr>
+<td class="icon">
+<div class="title">Important</div>
+</td>
+<td class="content">
+Extra Metrics provides only metrics related to consumer groups and lag.
+To collect general Kafka metrics, configure metrics on the Kafka brokers.
+For more information, see <a href="#assembly-metrics-setup-str">Using Prometheus with Strimzi</a>.
+</td>
+</tr>
+</table>
+</div>
+<div class="ulist">
+<div class="title">Prerequisites</div>
+<ul>
+<li>
+<p>Consumer groups must have committed offsets.</p>
+<div class="paragraph">
+<p>Extra Metrics calculates consumer lag from the committed offsets stored in the <code>__consumer_offsets</code> topic.
+Lag is reported for consumer groups with committed offsets, including groups that currently have no active members, until Kafka removes their offsets after the period set by <code>offsets.retention.minutes</code>.</p>
+</div>
+</li>
+</ul>
+</div>
+<div class="olist arabic">
+<div class="title">Procedure</div>
+<ol class="arabic">
+<li>
+<p>Add <code>extraMetrics</code> configuration to the <code>spec</code> section of the <code>Kafka</code> resource.</p>
+<div class="listingblock">
+<div class="title">Example configuration for deploying Extra Metrics</div>
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: my-cluster
+spec:
+  # ...
+  extraMetrics: # <b class="conum">(1)</b>
+    # Metrics endpoint (required)
+    prometheusEndpoint: {} # <b class="conum">(2)</b>
+    # Collection filters (recommended)
+    groupRegex: ".*" # <b class="conum">(3)</b>
+    topicRegex: ".*" # <b class="conum">(4)</b>
+    groupExcludeRegex: "^excluded-.*" # <b class="conum">(5)</b>
+    topicExcludeRegex: "^excluded-.*" # <b class="conum">(6)</b>
+    # Collection tuning (optional)
+    collectionIntervalMs: 30000 # <b class="conum">(7)</b>
+    config: # <b class="conum">(8)</b>
+      default.api.timeout.ms: 30000
+    # Resources requests and limits (recommended)
+    resources: # <b class="conum">(9)</b>
+      requests:
+        cpu: 200m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    # Readiness probe (optional)
+    readinessProbe: # <b class="conum">(10)</b>
+      initialDelaySeconds: 15
+      timeoutSeconds: 5
+    # Liveness probe (optional)
+    livenessProbe: # <b class="conum">(11)</b>
+      initialDelaySeconds: 15
+      timeoutSeconds: 5
+    # Pod template (optional)
+    template: # <b class="conum">(12)</b>
+      pod:
+        metadata:
+          labels:
+            label1: value1
+        imagePullSecrets:
+          - name: my-docker-credentials
+        securityContext:
+          runAsUser: 1000001
+          fsGroup: 0
+        terminationGracePeriodSeconds: 120
+    # Custom image (optional)
+    image: my-registry.io/my-org/my-extra-metrics:latest # <b class="conum">(13)</b>
+# ...</code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<ol>
+<li>
+<p>Enables Extra Metrics.</p>
+</li>
+<li>
+<p>Exposes the collected metrics on a Prometheus endpoint, on the port named <code>tcp-prometheus</code>.
+This property is required.
+It does not have any options, so set it to an empty object (<code>prometheusEndpoint: {}</code>).
+The minimal Extra Metrics configuration is <code>extraMetrics: { prometheusEndpoint: {} }</code>, which uses default settings for all other properties.</p>
+</li>
+<li>
+<p>Regular expression to specify consumer groups to include in metrics.</p>
+</li>
+<li>
+<p>Regular expression to specify topics to include in metrics.</p>
+</li>
+<li>
+<p>Regular expression to specify consumer groups to exclude from metrics.</p>
+</li>
+<li>
+<p>Regular expression to specify topics to exclude from metrics.</p>
+</li>
+<li>
+<p>Interval between metric collection cycles, in milliseconds. Defaults to <code>30000</code>.</p>
+</li>
+<li>
+<p>Kafka Admin client options used by Extra Metrics, for example the timeout for each Admin API call (<code>default.api.timeout.ms</code>).
+Properties with the following prefixes cannot be set: <code>ssl.</code>, <code>sasl.</code>, <code>security.</code>, <code>bootstrap.servers</code>, and <code>config.providers</code>.
+The exceptions are <code>ssl.endpoint.identification.algorithm</code>, <code>ssl.cipher.suites</code>, <code>ssl.protocol</code>, and <code>ssl.enabled.protocols</code>.
+Connection and security settings are configured automatically by the Cluster Operator.
+The value of <code>default.api.timeout.ms</code> must not be lower than the value of <code>request.timeout.ms</code> (<code>30000</code> by default), otherwise Extra Metrics fails to start.</p>
+</li>
+<li>
+<p>CPU and memory resources to reserve.
+Extra Metrics runs on the JVM, so it needs more memory than Kafka Exporter.
+Increase the memory for clusters with many consumer groups, topics, or partitions.</p>
+</li>
+<li>
+<p>Readiness probe to check that the Extra Metrics HTTP server is up and serving metrics.
+Readiness does not reflect the availability of the Kafka cluster or the health of metrics collection.</p>
+</li>
+<li>
+<p>Liveness probe to detect and restart Extra Metrics if its JVM becomes unresponsive.</p>
+</li>
+<li>
+<p>Template customization. Here a pod is scheduled with additional security attributes.</p>
+</li>
+<li>
+<p><strong>ADVANCED OPTION:</strong> Container image configuration, which is recommended only in special situations.</p>
+</li>
+</ol>
+</div>
+</li>
+<li>
+<p>Apply the changes to the <code>Kafka</code> configuration.</p>
+<div class="paragraph">
+<p>Resources, including a <code>Deployment</code> and <code>Pods</code>, are created for Extra Metrics.
+The Extra Metrics pods expose metrics on the port named <code>tcp-prometheus</code>.</p>
+</div>
+</li>
+<li>
+<p>Configure Prometheus to scrape metrics from the Extra Metrics endpoint.</p>
+<div class="paragraph">
+<p>If you are using the example Prometheus deployment, it is already set up to discover and scrape these metrics.
+The <code>PodMonitor</code> resource named <code>kafka-resources-metrics</code> matches pods with the <code>strimzi.io/kind: Kafka</code> label, which includes Extra Metrics pods.
+For more information, see <a href="#proc-metrics-deploying-prometheus-str">Deploying Prometheus</a>.</p>
+</div>
+</li>
+<li>
+<p>Import the Extra Metrics dashboard into Grafana to visualize consumer lag.</p>
+<div class="paragraph">
+<p>Import <code>strimzi-extra-metrics.json</code> from the <code>examples/metrics/grafana-dashboards</code> directory.
+The <code>strimzi-kafka-exporter.json</code> dashboard also works without modification because Extra Metrics exposes the same metric names.
+For more information, see <a href="#proc-metrics-grafana-dashboard-str">Enabling the example Grafana dashboards</a>.</p>
+</div>
+<div class="admonitionblock tip">
+<table>
+<tr>
+<td class="icon">
+<div class="title">Tip</div>
+</td>
+<td class="content">
+Use the <em>Lag by consumer group</em> and <em>Messages consumed per second</em> panels to evaluate lag and the impact of tuning actions.
+</td>
+</tr>
+</table>
+</div>
+</li>
+<li>
+<p>(Optional) Monitor the health of Extra Metrics itself.</p>
+<div class="paragraph">
+<p>If Extra Metrics cannot collect metrics, for example because the Kafka cluster is unavailable, it keeps serving the last collected metrics and its pod stays ready.
+Use the following metrics to detect stale or failing collection.
+Extra Metrics is based on the Sova project, so these metrics use the <code>sova_</code> prefix.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>sova_last_successful_collection_timestamp_seconds</code>: time of the last successful collection cycle</p>
+</li>
+<li>
+<p><code>sova_collection_failures_total</code>: number of collection cycles that failed</p>
+</li>
+<li>
+<p><code>sova_collection_duration_seconds</code>: duration of the last collection cycle</p>
+<div class="paragraph">
+<p>The <em>Extra Metrics health</em> row of the <code>strimzi-extra-metrics.json</code> dashboard shows these metrics.
+The example <code>prometheus-extra-metrics-rules.yaml</code> file in the <code>examples/metrics/prometheus-install/prometheus-rules</code> directory defines the <code>ExtraMetricsStale</code> and <code>ExtraMetricsCollectionFailing</code> alerts.</p>
+</div>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<div class="title">Migrating from <code>kafkaExporter</code> to <code>extraMetrics</code></div>
+<p>The <code>spec.kafkaExporter</code> field is deprecated.
+Migrate by moving the configuration to <code>spec.extraMetrics</code> using the field mapping in the following table.</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 28.5714%;">
+<col style="width: 28.5714%;">
+<col style="width: 42.8572%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top"><code>kafkaExporter</code> field</th>
+<th class="tableblock halign-left valign-top"><code>extraMetrics</code> field</th>
+<th class="tableblock halign-left valign-top">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>groupRegex</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>groupRegex</code></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>Regex semantics differ: Extra Metrics performs a full match against the entire group name (equivalent to anchoring with <code>^</code> and <code>$</code>), while the Go-based Kafka Exporter applies an unanchored search. Update patterns that relied on unanchored matching.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>groupExcludeRegex</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>groupExcludeRegex</code></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>Same regex difference as <code>groupRegex</code> applies.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>topicRegex</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>topicRegex</code></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>Same regex difference as <code>groupRegex</code> applies.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>topicExcludeRegex</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>topicExcludeRegex</code></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>Same regex difference as <code>groupRegex</code> applies.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>resources</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>resources</code></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>Extra Metrics runs on the JVM and needs more memory than Kafka Exporter. Review and increase the memory requests and limits.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>livenessProbe</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>livenessProbe</code></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>No change.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>readinessProbe</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>readinessProbe</code></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>No change.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>template</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>template</code></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>No change.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>image</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>image</code></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>The default image is controlled by the <code>STRIMZI_DEFAULT_EXTRA_METRICS_IMAGE</code> environment variable in the Cluster Operator.
+A custom image that contains only Kafka Exporter cannot run Extra Metrics.
+If you use a custom image, either make sure it contains Extra Metrics with it&#8217;s starting script, for example by basing it on the Strimzi Kafka image for this release, or remove the <code>image</code> property to use the default image.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>logging</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>logging</code></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>Extra Metrics uses Log4j 2 inline or external logging instead of the Go severity string used by Kafka Exporter.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>enableSaramaLogging</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><em>(removed)</em></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>Sarama is a Go library used only by Kafka Exporter; Extra Metrics is JVM-based and does not use Sarama.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>showAllOffsets</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><em>(removed)</em></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>Extra Metrics always reports offsets and lag for all consumer groups, including groups without active members.
+This matches the Kafka Exporter default (<code>showAllOffsets: true</code>).
+There is no option to report only connected consumer groups.
+If you used <code>showAllOffsets: false</code>, additional groups might appear in dashboards and alerts.
+Use <code>groupExcludeRegex</code> to exclude them.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><em>(none)</em></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>prometheusEndpoint</code></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>New and required. Set <code>prometheusEndpoint: {}</code> to expose the metrics on a Prometheus endpoint, as Kafka Exporter did.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><em>(none)</em></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>collectionIntervalMs</code></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>New. Sets how often Extra Metrics collects metrics.</p>
+</div></div></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><em>(none)</em></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>config</code></p></td>
+<td class="tableblock halign-left valign-top"><div class="content"><div class="paragraph">
+<p>New. Passes Kafka Admin client options, such as <code>default.api.timeout.ms</code>, to Extra Metrics.</p>
+</div></div></td>
+</tr>
+</tbody>
+</table>
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<div class="title">Note</div>
+</td>
+<td class="content">
+The emitted metric names (<code>kafka_consumergroup_lag</code>, <code>kafka_topic_partition_current_offset</code>, and related metrics) are identical between Kafka Exporter and Extra Metrics.
+Existing Prometheus alerting rules and Grafana dashboards work unchanged after migration.
+As with Kafka Exporter, internal topics such as <code><em>consumer_offsets</code> and <code></em>transaction_state</code> are included in the metrics.
+To exclude them, set <code>topicExcludeRegex: "__.*"</code>.
+</td>
+</tr>
+</table>
+</div>
+</div>
+<div class="sect3">
+<h4 id="proc-kafka-exporter-deploy-str"><a class="link" href="#proc-kafka-exporter-deploy-str">25.5.2. Deploying Kafka Exporter</a></h4>
 <div class="paragraph _abstract">
 <p>To monitor consumer lag in your Kafka cluster, configure Kafka Exporter in the <code>Kafka</code> custom resource.
 Kafka Exporter exposes lag data as Prometheus metrics, which can be visualized in Grafana.
