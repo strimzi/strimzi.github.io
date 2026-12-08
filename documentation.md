@@ -1,5 +1,5 @@
 ---
 layout: documentation
 title: Documentation
-permalink: /documentation/
+permalink: /docs/
 ---
