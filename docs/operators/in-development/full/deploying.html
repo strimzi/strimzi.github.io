@@ -33895,6 +33895,10 @@ spec:
       timeoutSeconds: 5
     # Pod template (optional)
     template: # <b class="conum">(12)</b>
+      container:
+        env:
+          - name: STRIMZI_ADMIN_CLIENT_POOL_SIZE
+            value: "8"
       pod:
         metadata:
           labels:
@@ -33956,7 +33960,8 @@ Readiness does not reflect the availability of the Kafka cluster or the health o
 <p>Liveness probe to detect and restart Extra Metrics if its JVM becomes unresponsive.</p>
 </li>
 <li>
-<p>Template customization. Here a pod is scheduled with additional security attributes.</p>
+<p>Template customization. Here a pod is scheduled with additional attributes, and the container sets the <code>STRIMZI_ADMIN_CLIENT_POOL_SIZE</code> environment variable to tune metrics collection.
+For more information, see the optional step for tuning collection performance.</p>
 </li>
 <li>
 <p><strong>ADVANCED OPTION:</strong> Container image configuration, which is recommended only in special situations.</p>
@@ -34022,6 +34027,39 @@ The example <code>prometheus-extra-metrics-rules.yaml</code> file in the <code>e
 </div>
 </li>
 </ul>
+</div>
+</li>
+<li>
+<p>(Optional) Tune collection performance for large clusters.</p>
+<div class="paragraph">
+<p>Extra Metrics splits the Kafka Admin API calls of each collection cycle across a pool of Kafka Admin clients that run in parallel.
+The pool contains 4 clients by default.
+If metric <code>sova_collection_duration_seconds</code> gets close to the collection interval (<code>collectionIntervalMs</code>), increase the pool size by setting the <code>STRIMZI_ADMIN_CLIENT_POOL_SIZE</code> environment variable in the container template.
+The value must be between <code>1</code> and <code>32</code>.
+A value of <code>1</code> uses a single Admin client.</p>
+</div>
+<div class="listingblock">
+<div class="title">Example configuration for the Admin client pool size</div>
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml">apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: my-cluster
+spec:
+  # ...
+  extraMetrics:
+    prometheusEndpoint: {}
+    template:
+      container:
+        env:
+          - name: STRIMZI_ADMIN_CLIENT_POOL_SIZE
+            value: "8"
+# ...</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Each additional Admin client opens one more connection to each broker and uses an additional network thread.
+If you increase the pool size, review the memory requests and limits of Extra Metrics.</p>
 </div>
 </li>
 </ol>
@@ -41030,7 +41068,7 @@ For this reason, the buffering is usually supported by persisting message chunks
 </div>
 <div id="footer">
 <div id="footer-text">
-Last updated 2026-12-10 05:34:08 UTC
+Last updated 2026-12-10 20:49:24 UTC
 </div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/9.18.3/highlight.min.js"></script>
