@@ -1,6 +1,6 @@
 ---
 layout: post
-title:  "Video: What's new in Strimzi 1.4.0"
+title:  "What's new in Strimzi 1.4.0"
 date: 2026-12-14
 author: jakub_scholz
 ---
