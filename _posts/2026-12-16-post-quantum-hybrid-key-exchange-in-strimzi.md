@@ -16,60 +16,60 @@ In this post we explain why Post-Quantum Cryptography (PQC) matters right now, w
 ### Why now?
 
 Quantum computers capable of breaking today's public-key cryptography do not exist yet.
-So why worry already?
+So why worry now?
 Because of the so-called **"Harvest Now, Decrypt Later" (HNDL)** attacks.
 An adversary can record encrypted traffic today, store it, and decrypt it once the capability becomes available.
-If your data still has value in ten or fifteen years, the clock has already started.
+If your data will still have value in ten or fifteen years, the clock has already started.
 Kafka clusters often carry exactly this kind of data: financial transactions, personal information, telemetry, and so on.
 
 This is why regulators and standardization bodies have been pushing organizations to start the transition:
 
-* [NIST](https://www.nist.gov/cybersecurity-and-privacy/what-post-quantum-cryptography) standardized `ML-KEM` ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)) and encourages organizations to begin the transition immediately.
-* The NSA [CNSA 2.0](https://media.defense.gov/2025/May/30/2003728741/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS.PDF) expects the transition to quantum-resistant algorithms to be complete by 2035 for National Security Systems.
+* [NIST](https://www.nist.gov/cybersecurity-and-privacy/what-post-quantum-cryptography) standardized the key-encapsulation mechanism `ML-KEM` ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)) and encourages organizations to begin the transition immediately.
+* The [CNSA 2.0](https://media.defense.gov/2025/May/30/2003728741/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS.PDF) from the NSA expects the transition to quantum-resistant algorithms to be complete by 2035 for National Security Systems.
 * The [EU Coordinated Roadmap](https://digital-strategy.ec.europa.eu/en/policies/post-quantum-cryptography) asks all Member States to start transitioning to PQC by the end of 2026.
 
-#### The last few days made it more urgent
+#### AI improvements have made it more urgent
 
-Things have also been moving fast in the last days.
-Anthropic and OpenAI published a [joint statement](https://www.anthropic.com/news/joint-statement-cryptography) saying that, while testing unreleased models, their researchers separately found weaknesses in some of the cryptography that protects the internet.
-They report that these findings do not affect NIST's post-quantum standards, that they are not an immediate threat to the public, and that they support the US government's call to speed up the move to post-quantum cryptography.
+As AI models improve, the threat to security increases, but this threat has gotten even greater in the past week or so.
+On December 5th 2026 Anthropic and OpenAI published a [joint statement](https://www.anthropic.com/news/joint-statement-cryptography) saying that, while testing unreleased models, their researchers separately found weaknesses in some of the cryptography that protects the internet.
+They reported that these findings do not pose an immediate threat to the public, however, since the findings do not affect NIST's post-quantum standards, they support the US government's call to speed up the move to post-quantum cryptography.
 Both companies are also bringing forward the migration of their own systems to the first half of 2027.
 
 On the government side, the NSA [advises National Security Systems owners, operators and vendors to immediately accelerate the transition to PQC](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/).
 The announcement ties this to the recent responsible disclosures made to the US government, together with the existing concerns about quantum computing, and points out that adversaries are already collecting encrypted information to decrypt once the capabilities become available.
-It also published an advisory, [Immediate Actions to Push Toward Post-Quantum](https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF), whose first recommended step is to inventory cryptographic dependencies.
+It also published an advisory, [Immediate Actions to Push Toward Post-Quantum](https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF), whose first recommended step is to inventory cryptographic algorithm usage.
 
 Of course, rumors followed quickly, including claims that AI had broken RSA-2048.
 Nothing in the official statements says that, and the rumors remain unconfirmed.
-But they are a useful reminder that "Harvest Now, Decrypt Later" is the real threat, whatever the trigger.
+But recent events are a useful reminder that "Harvest Now, Decrypt Later" is the real threat, whatever the trigger.
 The conclusion is the same: cryptography can be weakened by advances we do not see coming, and migrating takes years, so **start the migration now**.
 
 ### What is Post-Quantum Hybrid Key Exchange?
 
-A TLS connection does two jobs: first the peers agree on a shared secret, then they use it to encrypt the traffic with a fast symmetric cipher.
+A TLS connection works in two phases: first the peers use a handshake to agree on a shared key, then they use that key to encrypt traffic with a fast symmetric cipher.
 The symmetric part is in good shape against quantum computers.
 The weak link is the **key exchange**, which relies on classical algorithms such as `ECDHE` and `X25519`.
-An attacker who recorded the handshake could one day recompute the shared secret and decrypt the entire session.
+An attacker who recorded the handshake could one day recompute the shared key and decrypt the entire session.
 
 The replacement is `ML-KEM`, a Key Encapsulation Mechanism based on lattice problems.
-Because it is much younger than elliptic curves, the recommended approach for TLS 1.3 is a **hybrid** one: run a classical and a post-quantum exchange side by side and combine both results.
+Because lattice cryptography is less battle-tested than elliptic curves, the recommended approach for TLS 1.3 is a **hybrid** one: run a classical and a post-quantum key exchange side by side, and combine their outputs.
 With the `x25519mlkem768` named group, the session key stays secure as long as either `X25519` or `ML-KEM` holds.
 Peers that do not support the hybrid group fall back transparently to classical key exchange, so nothing breaks during the transition.
 
-On the Java side, this lands through [JEP 527](https://openjdk.org/jeps/527), which wires the hybrid groups into TLS 1.3 and places `x25519mlkem768` first in the default preference list.
+On the Java side, this was delivered through [JEP 527](https://openjdk.org/jeps/527), which wires the hybrid groups into TLS 1.3 and places `x25519mlkem768` first in the default preference list.
 It is available in Java 27 and, importantly for Strimzi, it is being backported to the Java 25 LTS through the OpenJDK 25.0.5 update (October 2026).
 
-Note that this work covers **key exchange only**, which is what protects against HNDL.
-Post-quantum signatures and certificates (`ML-DSA`) are a separate and more invasive effort that will be addressed in a follow-up proposal.
+Note that this work covers **key exchange only**, which is what protects against HNDL attacks.
+Post-quantum signatures and certificates (`ML-DSA`) are a separate and more invasive effort that will be addressed in a follow-up Strimzi proposal.
 
 ### What Strimzi is doing
 
-Every TLS connection in a Strimzi-managed Kafka cluster, from broker-to-broker replication to the operators, Cruise Control, Kafka Connect and the HTTP Bridge talking to the brokers, currently relies on classical key exchange.
+Every TLS connection in a Strimzi-managed Kafka cluster, from broker-to-broker replication, to the operators, Cruise Control, Kafka Connect and the HTTP Bridge talking to the brokers, currently relies on classical key exchange.
 The same applies to the external connections, such as your Kafka clients connecting to the cluster through the exposed listeners.
 To address this, we opened a [dedicated GitHub issue](https://github.com/strimzi/strimzi-kafka-operator/issues/13166) to discuss how to support the hybrid key exchange across all these connections.
-The discussion covered which connections are involved, which parts depend on Strimzi, on the JDK or on upstream projects, and what level of control users should have.
-The outcome was a [Strimzi proposal](https://github.com/strimzi/proposals/blob/main/159-post-quantum-hybrid-key-exchange.md), now approved, that describes the plan in detail and was then broken down into smaller work items.
-It is made of two complementary changes.
+The discussion covered which connections are involved, which parts depend on Strimzi, on the JDK, or on upstream projects, and what level of control users should have.
+The outcome was a [Strimzi proposal](https://github.com/strimzi/proposals/blob/main/159-post-quantum-hybrid-key-exchange.md), now approved, that describes the plan in detail, which was then broken down into smaller work items for implementation.
+It is made of two complementary changes: updating the container images to Java 25, and enforcing TLS 1.3 on the Kafka listeners through a Gatekeeper plugin.
 
 #### Java 25 container images
 
@@ -173,7 +173,7 @@ spec:
 The `jvmOptions` property is available in other resources too, such as `cruiseControl` in the `Kafka` custom resource, so you can inspect the handshakes of the connections handled by those components.
 
 The handshake output is verbose, so it is best used on a test environment rather than in production.
-For a step-by-step walkthrough, including how to break the handshake on purpose with `jdk.tls.namedGroups` to prove that the hybrid group is really in use, have a look at [Post-Quantum TLS made easy in Java: Hybrid Key Exchange in action](https://paolopatierno.dev/posts/2026-10-19-post-quantum-tls-java/).
+For a deeper dive into verifying the key exchange used in Java applications, including how to break the handshake on purpose with `jdk.tls.namedGroups` to prove that the hybrid group is really in use, have a look at the [Post-Quantum TLS made easy in Java: Hybrid Key Exchange in action](https://paolopatierno.dev/posts/2026-10-19-post-quantum-tls-java/) post on one of our maintainers' personal blog.
 
 ### What's next
 
@@ -187,8 +187,8 @@ This is only the beginning of the PQC journey for Strimzi:
 
 ### Conclusion
 
-Protecting your data against "Harvest Now, Decrypt Later" does not need a big-bang migration, and with Strimzi 1.4.0 the first step is already in place without any action from you.
-The next step is making sure your Kafka clients are ready for TLS 1.3 and for a JDK with hybrid key exchange.
+Protecting your data against "Harvest Now, Decrypt Later" attacks does not need a big-bang migration, and with Strimzi 1.4.0 the first step is already in place without any action from you.
+The next step is making sure your Kafka clients support TLS 1.3 and run on a JDK with hybrid key exchange.
 
 As always, we would love to hear from you.
 If you try this out on your clusters, or you have feedback on the plan, join the discussion on [GitHub](https://github.com/strimzi/strimzi-kafka-operator/issues/13166) or reach out to us on the [CNCF Slack](https://slack.cncf.io/) `#strimzi` channel.
