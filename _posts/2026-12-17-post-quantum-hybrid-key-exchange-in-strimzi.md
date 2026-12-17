@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "Getting ready for the quantum era: Post-Quantum Hybrid Key Exchange in Strimzi"
-date: 2026-12-16
+date: 2026-12-17
 author: paolo_patierno
 ---
 
