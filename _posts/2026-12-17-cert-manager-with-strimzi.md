@@ -1,4 +1,9 @@
-# Managing Strimzi Certificates with cert-manager
+---
+layout: post
+title: "Managing Strimzi Certificates with cert-manager"
+date: 2026-12-17
+author: tina_selenge
+---
 
 By default, Strimzi manages its own internal Certificate Authority (CA) to secure communication between brokers, operators, and clients. It creates the CA keys and certificates, signs component certificates, and handles renewals automatically.
 
@@ -12,12 +17,12 @@ Specifically, we will:
 3. Configure cert-manager `Issuer` resources backed by those CAs.
 4. Use trust-manager to distribute the CA certificates into the Kafka namespace.
 5. Deploy the Strimzi Cluster Operator and a Kafka cluster configured with cert-manager.
-6. Create a topic, a `KafkaUser` with external TLS authentication, and request a client certificate with cert-manager.
+6. Create a `KafkaTopic` and a `KafkaUser` with external TLS authentication, and request a client certificate with cert-manager.
 7. Deploy example producer and consumer applications from [Strimzi client-examples](https://github.com/strimzi/client-examples) to produce and consume messages over mTLS.
 8. Renew certificates and observe zero-downtime rolling updates.
 
 ---
-## Prerequisites
+### Prerequisites
 Before starting, ensure you have:
 *  A running Kubernetes cluster (such as Minikube, Kind, or a cloud-managed cluster).
 * `kubectl` CLI installed and configured to connect to your cluster.
@@ -25,7 +30,7 @@ Before starting, ensure you have:
 *  The [`cmctl` CLI](https://cert-manager.io/docs/reference/cmctl/) for triggering certificate renewals and inspecting cert-manager resources.
 
 ---
-## Step 1: Install cert-manager and trust-manager
+### Step 1: Install cert-manager and trust-manager
 In this walkthrough, we use Helm to install cert-manager and trust-manager. If you prefer other installation methods, such as static manifests or OperatorHub, refer to the [cert-manager installation documentation](https://cert-manager.io/docs/installation/).
 
 When installing cert-manager, we enable the `extraArgs={--enable-certificate-owner-ref=true}` flag so that cert-manager automatically cleans up generated Secrets when their corresponding `Certificate` resources are deleted.
@@ -60,7 +65,7 @@ This grants trust-manager the RBAC rules needed for accessing any secrets in the
 You can also choose to install trust-manager in a different namespace from cert-manager namespace. However if trust-manager is running in a different namespace, you should set `app.trust.namespace=cert-manager` to grant it the RBAC rules needed for reading secrets.
 
 ---
-## Step 2: Set up the Root Self-Signed Issuer and CA Certificates
+### Step 2: Set up the Root Self-Signed Issuer and CA Certificates
 
 We need two separate Certificate Authorities:
 * **Cluster CA**: Used for broker-to-broker, broker-to-controller, and operator-to-broker communication.
@@ -79,6 +84,7 @@ apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
   name: selfsigned-issuer
+  namespace: cert-manager
 spec:
   selfSigned: {}
 ---
@@ -96,7 +102,7 @@ spec:
     size: 4096
   issuerRef:
     name: selfsigned-issuer
-    kind: ClusterIssuer
+    kind: Issuer
     group: cert-manager.io
 ---
 apiVersion: cert-manager.io/v1
@@ -113,18 +119,18 @@ spec:
     size: 4096
   issuerRef:
     name: selfsigned-issuer
-    kind: ClusterIssuer
+    kind: Issuer
     group: cert-manager.io
 ```
 Apply the file:
 ```bash
-kubectl apply -f ca-setup.yaml -n cert-manager
+kubectl apply -f ca-setup.yaml
 ```
 Once applied, cert-manager will create two secrets in the `cert-manager` namespace: `strimzi-cluster-ca` and `strimzi-clients-ca`. Each secret contains `tls.crt` and `tls.key`.
 
 ---
 
-## Step 3: Set up CA Issuers for the Kafka Cluster
+### Step 3: Set up CA Issuers for the Kafka Cluster
 Next, we create two `ClusterIssuer` resources backed by the CA secrets created in the previous step. Strimzi and client applications will use these issuers to request end-entity certificates.
 
 Create a file named `ca-issuers.yaml`:
@@ -150,7 +156,8 @@ Apply the issuers:
 kubectl apply -f ca-issuers.yaml
 ```
 ---
-## Step 4: Use trust-manager to Sync CA Certificates into the Kafka Namespace
+
+### Step 4: Use trust-manager to Sync CA Certificates into the Kafka Namespace
 
 Strimzi requires access to the public CA certificates under a `ca.crt` key in a Secret within the Kafka namespace.
 
@@ -199,8 +206,9 @@ Check that the Secrets are populated in the `kafka` namespace:
 ```bash
 kubectl get secrets -n kafka strimzi-cluster-ca-bundle strimzi-clients-ca-bundle
 ```
+
 ---
-## Step 5: Deploy the Strimzi Operator and Kafka Cluster
+### Step 5: Deploy the Strimzi Operator and Kafka Cluster
 
 Now let's install the Strimzi Cluster Operator in the `kafka` namespace:
 ```bash
@@ -302,13 +310,14 @@ Wait until the Kafka cluster is ready:
 ```bash
 kubectl wait kafka/my-cluster --for=condition=Ready --timeout=300s -n kafka
 ```
+
 ---
-## Step 6: Create a Topic, KafkaUser, and Client Certificate with cert-manager
+### Step 6: Create a KafkaTopic, KafkaUser, and Client Certificate with cert-manager
 When using cert-manager for client certificates, Strimzi's User Operator does not generate the private key or certificate. Instead, you create a `KafkaUser` with `spec.authentication.type: tls-external` and define a cert-manager `Certificate` resource to issue the client credentials.
 
 The `commonName` in the certificate must match the `metadata.name` of the `KafkaUser` because Kafka uses the certificate Common Name (CN) as the principal for authentication and authorization.
 
-First, create a topic for testing and configure the `KafkaUser` and cert-manager `Certificate`.
+First, create a `KafkaTopic` for testing and configure the `KafkaUser` and cert-manager `Certificate`.
 Create a file named `kafka-client-user.yaml`:
 ```yaml
 apiVersion: kafka.strimzi.io/v1
@@ -391,7 +400,7 @@ kubectl apply -f kafka-client-user.yaml
 cert-manager signs the certificate against `strimzi-clients-ca-issuer` and stores `tls.crt` and `tls.key` in the Secret named `my-user-tls`.
 
 ---
-## Step 7: Run Example Producer and Consumer Clients
+### Step 7: Run Example Producer and Consumer Clients
 To verify that everything works, we can deploy the example Java client applications from the [Strimzi client-examples repository](https://github.com/strimzi/client-examples). (It provides example yaml files for deploying clients, however we would need to create our own files as following to load the correct user and CA certificates.) 
 
 These applications load TLS credentials directly from Kubernetes secrets as environment variables in PEM format:
@@ -532,10 +541,10 @@ kubectl logs deployment/java-kafka-consumer -n kafka -f
 The producer and consumer establish a TLS connection to port 9093, verify the broker certificate using the cluster CA, and authenticate as `my-user` using the certificate issued by cert-manager.
 
 ---
-## Step 8: Renewing Certificates
+### Step 8: Renewing Certificates
 Certificate renewal is an important part of day-2 operations. With cert-manager and Strimzi, you can renew both CA certificates and component end-entity certificates smoothly.
 
-### Renewing the Cluster CA Certificate
+#### Renewing the Cluster CA Certificate
 You can trigger a renewal of the Cluster CA certificate manually using the `cmctl` CLI tool:
 ```bash
 cmctl renew strimzi-cluster-ca -n cert-manager
@@ -568,7 +577,7 @@ cmctl renew my-cluster-dual-role-0 -n kafka
 
 cert-manager issues new certificates and updates the corresponding Secrets. Strimzi detects the updated secrets and rolls the broker pods to use the new certificates. Once all components are using certificates signed by the new CA key, the operator removes the old CA certificates from the trust bundle.
 
-### Renewing the Clients CA Certificate and User Certificates
+#### Renewing the Clients CA Certificate and User Certificates
 Renewing the Clients CA certificate follows a similar workflow:
 1. Trigger renewal of the Clients CA certificate:
 ```bash
@@ -588,7 +597,7 @@ kubectl rollout restart deployment/java-kafka-producer deployment/java-kafka-con
 The clients will reconnect and authenticate against the Kafka cluster using the renewed credentials without disruption.
 
 ---
-## Summary
+### Summary
 
 Integrating Strimzi with cert-manager gives you centralized control over your certificates while keeping the convenience of Strimzi's Kubernetes operator model.
 By combining:
