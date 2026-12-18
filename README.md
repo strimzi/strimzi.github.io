@@ -57,6 +57,11 @@ We try to use the following process for blog posts:
 4. Once the content is good we'll do a final review pass focussing on things like spelling and grammar.
    Don't worry if you're not a native English speaker; our main intent here isn't necessarily _perfect_ English, but to ensure the content is easily understood.
 
+### Code blocks
+
+Label fenced code blocks with the language, for example `yaml` for Kubernetes manifests, `bash` for shell commands, or `json` for JSON.
+Jekyll highlights labeled blocks at build time. Use `text` (or omit the language) for logs and command output that should stay plain.
+
 ### Diagrams
 
 You can include diagrams by adding images to `assets/images/posts` directory (the filename should start with the date of the post) and linking to them directly. 
