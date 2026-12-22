@@ -68,7 +68,10 @@ We need two separate Certificate Authorities:
 * **Cluster CA**: Used for communication between Kafka nodes, and operator to Kafka nodes communication.
 * **Clients CA**: Used to sign and verify client certificates (such as applications or CLI users).
 
-In this guide, we will bootstrap self-signed root CAs directly using cert-manager. Keep in mind that this is just one example. In production environments, teams often manage their root CAs using external tools, enterprise PKI systems, or hardware security modules (HSMs). Those root CAs might not be managed by cert-manager directly at all. cert-manager also supports many other issuer types (such as HashiCorp Vault, Venafi, ACME/Let's Encrypt, or external issuer plugins) depending on your organization's infrastructure.
+In this guide, we will bootstrap self-signed root CAs directly using cert-manager. We use this approach because it is the easiest way to get a working example. You can use it in the same way in your own clusters, but be aware that it is practically the same as what the Strimzi-managed CAs already do: a self-signed CA is generated and used to sign the certificates. 
+The main value of integrating with cert-manager comes from using other kinds of CAs. In production environments, teams often manage their root CAs using external tools, enterprise PKI systems, or hardware security modules (HSMs). Those root CAs might not be managed by cert-manager directly at all. cert-manager also supports many other issuer types (such as HashiCorp Vault, Venafi, or external issuer plugins) depending on your organization's infrastructure. 
+
+> **Note:** Issuers for public CAs, such as ACME/Let's Encrypt, cannot be used for the Cluster CA or Clients CA. The certificates Strimzi requests contain internal Kubernetes DNS names (for example `my-cluster-kafka-bootstrap.kafka.svc`) and custom Subjects such as `CN=my-user`, which public CAs do not issue certificates for.
 
 Strimzi provides quickstart example files for setting up issuers and Kafka cluster that use cert-manager [here](https://github.com/strimzi/strimzi-kafka-operator/tree/main/examples/security/cert-manager), but these are for running everything in the same namespace without using trust-manager.
 
@@ -125,7 +128,7 @@ kubectl apply -f ca-setup.yaml
 Once applied, cert-manager creates two secrets in the `cert-manager` namespace: `my-cluster-cluster-ca` and `my-cluster-clients-ca`. Each secret contains the `tls.crt` and `tls.key` keys.
 
 ### Step 3: Set up CA Issuers for the Kafka Cluster
-Next, we create two `ClusterIssuer` resources backed by the CA secrets created in the previous step. Strimzi and client applications will use these issuers to request end-entity certificates.
+Next, we create two `ClusterIssuer` resources backed by the CA secrets created in the previous step. Strimzi and client applications will use these issuers to request end-entity certificates. A `ClusterIssuer` reads the referenced CA Secret from the cluster resource namespace, which is the `cert-manager` namespace by default. You can change it with the `--cluster-resource-namespace` flag of the cert-manager controller, as described in the [cert-manager CA documentation](https://cert-manager.io/docs/configuration/ca/#deployment).
 
 Create a file named `ca-issuers.yaml`:
 ```yaml
@@ -306,7 +309,10 @@ kubectl wait kafka/my-cluster --for=condition=Ready --timeout=300s -n kafka
 ### Step 6: Create a KafkaTopic, KafkaUser, and Client Certificate with cert-manager
 When using cert-manager for client certificates, Strimzi's User Operator does not generate the private key or certificate. Instead, you create a `KafkaUser` with `spec.authentication.type: tls-external` and define a cert-manager `Certificate` resource to issue the client credentials.
 
-The `commonName` in the certificate must match the `metadata.name` of the `KafkaUser` because Kafka uses the certificate Common Name (CN) as the principal for authentication and authorization.
+The certificate must follow these rules:
+* The `commonName` must match the `metadata.name` of the `KafkaUser`, because Kafka uses the certificate Common Name (CN) as the principal for authentication and authorization.
+* No other parts of the certificate Subject, such as `organizations` or `organizationalUnits`, should be set. Kafka builds the principal from the whole Subject, so any additional fields would change the principal (for example, to `CN=my-user,O=my-org`) and it would no longer match the `KafkaUser` and its ACLs. The example below sets only `commonName`.
+* The `secretName` of the `Certificate` must be different from the name of the `KafkaUser`. The User Operator uses the `KafkaUser` name for the Secret it manages for users, so reusing it could lead to conflicts between the two Secrets. In the example below, the `KafkaUser` is named `my-user` and the Secret is named `my-user-tls`.
 
 First, create a `KafkaTopic` for testing and configure the `KafkaUser` and cert-manager `Certificate`.
 Create a file named `kafka-client-user.yaml`:
@@ -584,6 +590,21 @@ kubectl rollout restart deployment/java-kafka-producer deployment/java-kafka-con
 ```
 
 The clients will reconnect and authenticate against the Kafka cluster using the renewed credentials without disruption.
+
+### Things to be careful about
+
+* **Protect the `ClusterIssuer` resources.** In this walkthrough, we use `ClusterIssuer` resources backed by the Cluster CA and Clients CA. Anyone who is allowed to create `Certificate` or `CertificateRequest` resources that reference them (in any namespace, unless you restrict this) can mint certificates signed by these CAs. This means they can issue broker certificates, or client certificates that Kafka will accept. The same applies to anyone who can modify the `ClusterIssuer` resources.
+* **Client certificates do not need a `KafkaUser`.** Kafka only verifies that a client certificate is signed by the Clients CA and uses its Subject as the principal. A certificate issued by the Clients CA issuer therefore works even if no matching `KafkaUser` resource exists. Also, if a certificate is minted with a Common Name that matches an existing `KafkaUser`, it gets all the ACLs configured for that user.
+* **Protect the CA Secrets.** The CA Secrets in the `cert-manager` namespace contain the CA private keys. Anyone who can read them can sign certificates without going through cert-manager at all. Restrict access to them as well as to the namespace itself.
+
+#### Restricting access to the issuers
+
+To address some of the concerns above, you can consider the following options:
+
+* **Kubernetes RBAC.** The Strimzi installation only gives the Cluster Operator permission to manage `Certificate` resources in the namespaces it watches. It does not limit anyone else. Other users and ServiceAccounts are covered by whatever RBAC you already have. By default, the cert-manager Helm chart adds permissions for `Certificate`, `CertificateRequest` and `Issuer` resources to the built-in `edit` and `admin` roles, so anyone with those roles in a namespace can request certificates there, including from a `ClusterIssuer`. Review who has these roles. To limit who can create `Certificate` and `CertificateRequest` resources, either avoid granting `edit` or `admin` in those namespaces, or set `global.rbac.aggregateClusterRoles: false` in the cert-manager Helm chart and use dedicated roles instead. Also keep the permission to modify `ClusterIssuer` resources limited to cluster administrators. Even then, anyone who can create a `Certificate` can still use the `ClusterIssuer` from their own namespace, so this approach is mainly suitable when only a small, trusted group of people has that access. It is risky on shared clusters where many teams have access.
+* **ValidatingAdmissionPolicy** (built into Kubernetes, GA since 1.30). This can reject any `Certificate` or `CertificateRequest` that references the Strimzi `ClusterIssuer` resources from outside the `kafka` namespace. You don't need to install anything extra, but you need to create both a `ValidatingAdmissionPolicy` and a `ValidatingAdmissionPolicyBinding`. It restricts which namespaces can use the issuers, but it doesn't restrict what is requested inside the certificate, and it doesn't stop someone inside the `kafka` namespace from requesting certificates. When using it, we recommend trying the `[Warn, Audit]` `validationActions` first to check that nothing legitimate is blocked, then switching to `[Deny]`.
+* **Namespace-scoped `Issuer`.** Using an `Issuer` in the `kafka` namespace instead of a `ClusterIssuer` avoids cross-namespace use entirely. Note that a CA `Issuer` needs its CA Secret in the same namespace, which changes the layout used in this walkthrough where the CA keys are kept in the `cert-manager` namespace. With a self-signed CA this is practically what the Strimzi-managed CAs already do, so the benefit comes from issuers that do not keep the CA private key in the cluster, such as HashiCorp Vault.
+* **[cert-manager approval policy](https://cert-manager.io/docs/policy/approval/approver-policy/).** This controls which certificates can be requested from each issuer. You have to turn off cert-manager's default auto-approver and write `CertificateRequestPolicy` rules that tie each issuer to the `kafka` namespace. You can also restrict the Subject of client certificates, for example the Common Name is required but the other Subject fields are not allowed. Because `CertificateRequest` resources are created by the cert-manager controller, the policy cannot tell who asked for a certificate. The restrictions come from the issuer, the namespace, and the allowed fields. This is the most thorough option, but it is another component to run. Also, once the default approver is off, every `CertificateRequest` in the cluster, for any issuer, needs a matching policy, not just the ones for Strimzi. This includes the broker and component certificates that Strimzi requests from the Cluster CA issuer. That is a big change on a shared cluster.
 
 ### Summary
 
