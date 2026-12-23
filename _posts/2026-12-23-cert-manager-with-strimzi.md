@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "Managing Strimzi Certificates with cert-manager"
-date: 2026-12-17
+date: 2026-12-23
 author: tina_selenge
 ---
 
