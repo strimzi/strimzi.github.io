@@ -601,10 +601,69 @@ The clients will reconnect and authenticate against the Kafka cluster using the 
 
 To address some of the concerns above, you can consider the following options:
 
-* **Kubernetes RBAC.** The Strimzi installation only gives the Cluster Operator permission to manage `Certificate` resources in the namespaces it watches. It does not limit anyone else. Other users and ServiceAccounts are covered by whatever RBAC you already have. By default, the cert-manager Helm chart adds permissions for `Certificate`, `CertificateRequest` and `Issuer` resources to the built-in `edit` and `admin` roles, so anyone with those roles in a namespace can request certificates there, including from a `ClusterIssuer`. Review who has these roles. To limit who can create `Certificate` and `CertificateRequest` resources, either avoid granting `edit` or `admin` in those namespaces, or set `global.rbac.aggregateClusterRoles: false` in the cert-manager Helm chart and use dedicated roles instead. Also keep the permission to modify `ClusterIssuer` resources limited to cluster administrators. Even then, anyone who can create a `Certificate` can still use the `ClusterIssuer` from their own namespace, so this approach is mainly suitable when only a small, trusted group of people has that access. It is risky on shared clusters where many teams have access.
-* **ValidatingAdmissionPolicy** (built into Kubernetes, GA since 1.30). This can reject any `Certificate` or `CertificateRequest` that references the Strimzi `ClusterIssuer` resources from outside the `kafka` namespace. You don't need to install anything extra, but you need to create both a `ValidatingAdmissionPolicy` and a `ValidatingAdmissionPolicyBinding`. It restricts which namespaces can use the issuers, but it doesn't restrict what is requested inside the certificate, and it doesn't stop someone inside the `kafka` namespace from requesting certificates. When using it, we recommend trying the `[Warn, Audit]` `validationActions` first to check that nothing legitimate is blocked, then switching to `[Deny]`.
-* **Namespace-scoped `Issuer`.** Using an `Issuer` in the `kafka` namespace instead of a `ClusterIssuer` avoids cross-namespace use entirely. Note that a CA `Issuer` needs its CA Secret in the same namespace, which changes the layout used in this walkthrough where the CA keys are kept in the `cert-manager` namespace. With a self-signed CA this is practically what the Strimzi-managed CAs already do, so the benefit comes from issuers that do not keep the CA private key in the cluster, such as HashiCorp Vault.
-* **[cert-manager approval policy](https://cert-manager.io/docs/policy/approval/approver-policy/).** This controls which certificates can be requested from each issuer. You have to turn off cert-manager's default auto-approver and write `CertificateRequestPolicy` rules that tie each issuer to the `kafka` namespace. You can also restrict the Subject of client certificates, for example the Common Name is required but the other Subject fields are not allowed. Because `CertificateRequest` resources are created by the cert-manager controller, the policy cannot tell who asked for a certificate. The restrictions come from the issuer, the namespace, and the allowed fields. This is the most thorough option, but it is another component to run. Also, once the default approver is off, every `CertificateRequest` in the cluster, for any issuer, needs a matching policy, not just the ones for Strimzi. This includes the broker and component certificates that Strimzi requests from the Cluster CA issuer. That is a big change on a shared cluster.
+* **Kubernetes RBAC.** 
+The Strimzi installation only gives the Cluster Operator permission to manage `Certificate` resources in the namespaces it watches. It does not limit anyone else. 
+Other users and ServiceAccounts are covered by whatever RBAC you already have. By default, the cert-manager Helm chart adds permissions for `Certificate`, `CertificateRequest` and `Issuer` resources to the built-in `edit` and `admin` roles, so anyone with those roles in a namespace can request certificates there, including from a `ClusterIssuer`. 
+Review who has these roles. To limit who can create `Certificate` and `CertificateRequest` resources, either avoid granting `edit` or `admin` in those namespaces, or set `global.rbac.aggregateClusterRoles: false` in the cert-manager Helm chart and use dedicated roles instead. 
+Also keep the permission to modify `ClusterIssuer` resources limited to cluster administrators. 
+Even then, anyone who can create a `Certificate` can still use the `ClusterIssuer` from their own namespace, so this approach is mainly suitable when only a small, trusted group of people has that access. 
+It is risky on shared clusters where many teams have access.
+
+* **ValidatingAdmissionPolicy** (built into Kubernetes, GA since 1.30). 
+This can reject any `Certificate` or `CertificateRequest` that references the Strimzi `ClusterIssuer` resources from outside the `kafka` namespace. 
+You don't need to install anything extra, but you need to create both a `ValidatingAdmissionPolicy` and a `ValidatingAdmissionPolicyBinding`. 
+It restricts which namespaces can use the issuers, but it doesn't restrict what is requested inside the certificate, and it doesn't stop someone inside the `kafka` namespace from requesting certificates.
+When using it, we recommend trying the `[Warn, Audit]` `validationActions` first to check that nothing legitimate is blocked, then switching to `[Deny]`.
+The following example only allows the `kafka` namespace to use the two `ClusterIssuer` resources from this walkthrough:
+
+  ```yaml
+  apiVersion: admissionregistration.k8s.io/v1
+  kind: ValidatingAdmissionPolicy
+  metadata:
+    name: restrict-strimzi-cluster-issuers
+  spec:
+    failurePolicy: Fail
+    matchConstraints:
+      resourceRules:
+        - apiGroups: ["cert-manager.io"]
+          apiVersions: ["v1"]
+          operations: ["CREATE", "UPDATE"]
+          resources: ["certificates", "certificaterequests"]
+    validations:
+      # issuerRef.kind is optional and defaults to Issuer
+      - expression: >-
+          request.namespace == 'kafka' ||
+          !has(object.spec.issuerRef.kind) ||
+          object.spec.issuerRef.kind != 'ClusterIssuer' ||
+          !(object.spec.issuerRef.name in ['my-cluster-cluster-ca-issuer', 'my-cluster-clients-ca-issuer'])
+        message: "The Strimzi ClusterIssuers can only be used from the kafka namespace"
+        reason: Forbidden
+  ---
+  apiVersion: admissionregistration.k8s.io/v1
+  kind: ValidatingAdmissionPolicyBinding
+  metadata:
+    name: restrict-strimzi-cluster-issuers
+  spec:
+    policyName: restrict-strimzi-cluster-issuers
+    # Switch to [Deny] once you have verified
+    validationActions: [Warn, Audit]
+  ```
+
+* **Namespace-scoped `Issuer`.** 
+Using an `Issuer` in the `kafka` namespace instead of a `ClusterIssuer` avoids cross-namespace use entirely. 
+Note that a CA `Issuer` needs its CA Secret in the same namespace, which changes the layout used in this walkthrough where the CA keys are kept in the `cert-manager` namespace. 
+With a self-signed CA this is practically what the Strimzi-managed CAs already do, so the benefit comes from issuers that do not keep the CA private key in the cluster, such as HashiCorp Vault.
+
+* **cert-manager approval policy.**
+This controls which certificates can be requested from each issuer.
+To use it, you have to disable cert-manager's default approver with the Helm option `disableAutoApproval=true`, install approver-policy, and write `CertificateRequestPolicy` rules that tie each issuer to the `kafka` namespace.
+The installation steps can be found in the [approver-policy installation guide](https://cert-manager.io/docs/policy/approval/approver-policy/installation/).
+You can also restrict the Subject of client certificates, for example the Common Name is required but the other Subject fields are not allowed. 
+Because `CertificateRequest` resources are created by the cert-manager controller, the policy cannot tell who asked for a certificate. The restrictions come from the issuer, the namespace, and the allowed fields. 
+This is the most thorough option, but it is another component to run. 
+Also, once the default approver is disabled, every `CertificateRequest` in the cluster, for any issuer, needs a matching policy, not just the ones for Strimzi. 
+This includes the broker and component certificates that Strimzi requests from the Cluster CA issuer.
+Without a matching policy, the requests are never approved and no certificates are issued, so that is a big change on a shared cluster.
 
 ### Summary
 
