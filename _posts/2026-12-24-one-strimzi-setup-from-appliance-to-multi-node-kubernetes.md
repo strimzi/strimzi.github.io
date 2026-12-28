@@ -17,7 +17,7 @@ The examples use Strimzi 1.3.0 and Kafka 4.3.1.
 
 <!--more-->
 
-## Why Strimzi
+### Why Strimzi
 
 Before Strimzi, Kafka came from a generic Helm chart as a single broker with a 5 GiB volume.
 Every broker restart was an outage for every service that used Kafka.
@@ -29,7 +29,7 @@ We wanted three things that an operator gives you and a plain chart does not:
 * Topics, users and ACLs declared as Kubernetes resources and shipped with the product.
 * Kafka Connect managed in the same way.
 
-## Delivering images without a public registry
+### Delivering images without a public registry
 
 The two shapes get their images in different ways:
 
@@ -38,7 +38,7 @@ The two shapes get their images in different ways:
 * **Single host:** the images are packed into the appliance as archives. On first boot, they are imported into the node's container runtime and tagged with the registry name that the charts use. With `imagePullPolicy: IfNotPresent`, Kubernetes finds them locally and never contacts a registry.
 * **Multi-node:** the installer starts a registry inside the cluster and pushes the images into it. It is exposed on a NodePort, so each node pulls from `localhost`, and the site's DNS doesn't need to resolve cluster Service names. The exception is IPv6-only clusters, where the registry needs a DNS name that every node can resolve.
 
-### Telling Strimzi where the images are
+#### Telling Strimzi where the images are
 
 The Cluster Operator does not only run its own image.
 It also chooses the images for the Kafka nodes, the Topic and User Operators, Kafka Connect and the init container.
@@ -79,7 +79,7 @@ If `spec.kafka.version` had ever been changed, the operator would have run the w
 We now use the correct name for each version, as in Strimzi's own installation files, and still ship only one image.
 If someone picks a version that is not on site, the first restarted pod fails to pull its image, and the reason is easy to see.
 
-### Kafka Connect without a build on site
+#### Kafka Connect without a build on site
 
 We run the Debezium PostgreSQL connector on Kafka Connect.
 Strimzi can build a Connect image with plugins through `spec.build`, but that needs to download the plugins and push the result to a registry from the running cluster.
@@ -101,7 +101,7 @@ The image has to be rebuilt for every Strimzi upgrade.
 
 The connector itself is a `KafkaConnector` resource with `autoRestart` enabled, so a failed connector is restarted without anyone calling the REST API.
 
-## Updates
+### Updates
 
 An update arrives as one signed bundle with the images, the Helm charts and the CRDs.
 Sites without internet access host it on a local file share or web server.
@@ -116,7 +116,7 @@ After checking the signature and backing up the database, an upgrade job does th
 
 From there, the Cluster Operator rolls the Kafka nodes onto the new image one at a time.
 
-### What our first version change taught us
+#### What our first version change taught us
 
 We have changed the Strimzi version once so far, from 1.0.0 with Kafka 4.2.0 to 1.3.0 with Kafka 4.3.1.
 We found two problems on test clusters, on fresh installations of the new build, and fixed both in our packaging.
@@ -144,13 +144,13 @@ Another user [reported a similar loop](https://github.com/strimzi/strimzi-kafka-
 Our build now fails if the Strimzi CRDs and the operator image have different versions.
 If you package Strimzi yourself, I recommend adding this check first.
 
-### What to plan for
+#### What to plan for
 
 * **A new operator means new Kafka images, even if the Kafka version stays the same.** The image tag contains both versions, so moving from Strimzi 1.2.0 to 1.3.0 on Kafka 4.3.1 changes the image from `1.2.0-kafka-4.3.1` to `1.3.0-kafka-4.3.1` and rolls the brokers. The new image has to be on site before the operator is upgraded.
 * **Customers skip releases.** Strimzi 1.4.0 drops Kafka 4.2.x. A site that jumps to it from Kafka 4.2 gets an unsupported version error until `spec.kafka.version` changes too. Strimzi describes this as a [multi-version upgrade](https://strimzi.io/docs/operators/latest/deploying.html#con-upgrade-paths-str). You can test that path, or require an intermediate update, which our updater supports.
 * **`metadataVersion` affects the way back.** Strimzi's documentation says to upgrade the operator, then `spec.kafka.version`, and only then `metadataVersion`. Our new build changed all three at the same time. Our updater rolls back when a stage fails, and going back to an older Kafka version is harder once the metadata version has moved. Next time we will raise it in a later release.
 
-## Two environments, one set of custom resources
+### Two environments, one set of custom resources
 
 Both environments use the same Helm chart with a different values overlay.
 The chart renders a `Kafka` resource, one `KafkaNodePool`, dozens of `KafkaTopic` and `KafkaUser` resources, and a `KafkaConnect` cluster with one `KafkaConnector`.
@@ -252,7 +252,7 @@ spec:
 Automatic topic creation is off.
 The Topic Operator and User Operator create everything from the resources in the chart, so every installation has the same topics and permissions, and nobody has to run `kafka-topics.sh` on site.
 
-### What three nodes on one host are good for
+#### What three nodes on one host are good for
 
 Three nodes on one host are not high availability.
 They do help with:
@@ -268,7 +268,7 @@ Customers who need to survive a node failure need the multi-node cluster.
 Because of this, we don't keep the only copy of important state in Kafka.
 For example, jobs are stored in PostgreSQL, and workers check it regularly, so a lost Kafka message delays a job but does not lose it.
 
-## Certificates and the service mesh
+### Certificates and the service mesh
 
 **We use our own certificate authorities.**
 They come from our PKI, through cert-manager, so we set `generateCertificateAuthority: false`.
@@ -283,7 +283,7 @@ With the Kafka pods inside it, the KRaft controllers never formed a quorum on a 
 Kafka traffic already uses TLS, so we added the label `istio.io/dataplane-mode: none` through the `template` sections of the custom resources.
 The Connect REST API is plain HTTP, so there we rely on the network policy that Strimzi generates to limit who can reach it.
 
-## What the operator can't do
+### What the operator can't do
 
 Strimzi takes care of topics, ACLs and rolling restarts, but some things we still had to handle ourselves.
 
@@ -298,9 +298,9 @@ We now set `segment.bytes`, `segment.ms` and `retention.bytes` in the `KafkaTopi
 
 And it can't repair files on disk after a power loss (see below).
 
-## What else broke
+### What else broke
 
-### Rolling updates that never happened
+#### Rolling updates that never happened
 
 We added egress network policies for every Kafka-related pod.
 The Cluster Operator's policy allowed port 9091 on the Kafka nodes, but not 9090, which the KRaft controllers use.
@@ -314,7 +314,7 @@ Strimzi's generated network policies cover ingress only.
 If you restrict egress, the Cluster Operator needs ports 9090 and 9091 on the Kafka nodes, and also 8443 for the Kafka Agent, which it asks about nodes that are not ready.
 The Kafka nodes also need to reach the Kubernetes API to read their certificates.
 
-### Power loss and a lost quorum
+#### Power loss and a lost quorum
 
 We found this one during testing, before the release.
 All the virtual machines of a multi-node test cluster stopped without a clean shutdown at almost the same time, under heavy load.
@@ -333,7 +333,7 @@ We now have a small workaround that moves the damaged file aside before Kafka st
 It depends on Strimzi internals, so I don't recommend copying it.
 If you have solved this in a better way, I would like to know.
 
-## What we would do differently
+### What we would do differently
 
 * Update the CRDs, the RBAC rules and the operator together, and let the build fail if they don't match.
 * Test a rolling update after every network policy change. Our installations worked fine while rolling updates were broken.
